@@ -274,10 +274,10 @@ public sealed partial class CharacterService
     {
         var row = data.Row("ItemConfig", grant.Entry)!.Value;
         int stackLimit = GameData.Int(row, "_iType") == ItemTypeEquip ? 1 : (int)Math.Max(1, GameData.Int(row, "_iStackLimit"));
-        int pack = TotemService.IsTotem(data, grant.Entry) ? 4 : EmblemService.IsEmblem(data, grant.Entry) ? 5 : ConfigPack(row);
+        int pack = ConfigPack(data, row);
         int left = grant.Count;
         var created = new List<InvItem>();
-        foreach (var item in s.Items.Where(i => CanStackGrant(i, grant.Entry, stackLimit, grant.BindType, grant.ExpireTimeStamp)))
+        foreach (var item in s.Items.Where(i => CanStackGrant(i, pack, grant.Entry, stackLimit, grant.BindType, grant.ExpireTimeStamp)))
         {
             int add = Math.Min(left, stackLimit - item.Stack);
             item.Stack += add;
@@ -525,12 +525,11 @@ public sealed partial class CharacterService
         }
         bool firstSightCandidate = persist && notifyItemGained && count > 0;
         int gainedCount = count;
-        // Soul Echo uses PackType_Emblem=5 even though its exported ItemConfig._iBagTab is 1.
-        int pack = TotemService.IsTotem(data, entry) ? 4 : EmblemService.IsEmblem(data, entry) ? 5 : ConfigPack(row);
+        int pack = ConfigPack(data, row);
         // (inferred) Even unappraised gear (some ItemConfig rows allow a stack of 2) gets one GUID per piece:
         // rolled stats, appraisal and enchantments belong to the instance and must never merge with another roll.
         int stackLimit = GameData.Int(row, "_iType") == ItemTypeEquip ? 1 : (int)Math.Max(1, GameData.Int(row, "_iStackLimit"));
-        foreach (var item in session.Items.Where(i => CanStackGrant(i, entry, stackLimit, bind)))
+        foreach (var item in session.Items.Where(i => CanStackGrant(i, pack, entry, stackLimit, bind)))
         {
             if (count == 0) break;
             int add = Math.Min(count, stackLimit - item.Stack);
@@ -559,9 +558,10 @@ public sealed partial class CharacterService
         return changed;
     }
 
-    /// <summary>(inferred) Plain rewards stack only onto plain, unlocked instances with the same permanent binding.</summary>
-    internal static bool CanStackGrant(InvItem item, int entry, int limit, int bind, long bindExpire = 0) =>
-        item.Grid == 0 && !item.IsLocked && item.Entry == entry && item.Stack < limit
+    /// <summary>(inferred) Plain rewards stack only onto plain, unlocked instances with the same permanent binding, in the
+    /// bag pack the grant goes to: a stack in the merchant cart (100) or a storage is not the bag.</summary>
+    internal static bool CanStackGrant(InvItem item, int pack, int entry, int limit, int bind, long bindExpire = 0) =>
+        item.Grid == 0 && item.Pack == pack && !item.IsLocked && item.Entry == entry && item.Stack < limit
         && (item.Attrs?.Count ?? 0) == 0 && (item.StringAttrs?.Count ?? 0) == 0 && item.Enchantments.Count == 0
         && item.BindType == bind && item.BindExpire == bindExpire;
 }

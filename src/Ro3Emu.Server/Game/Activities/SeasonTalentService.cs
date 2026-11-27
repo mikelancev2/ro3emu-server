@@ -65,6 +65,8 @@ public sealed partial class SeasonTalentService
         var oldNodes = session.Season.SeasonTalent.UnlockedNode.ToDictionary(kv => kv.Key, kv => kv.Value);
         session.Season.TalentEffectsEnabled = Available(session);
         BuildUnlocks(session);
+        // Unlocks change in place; a combat path reading the stats before the refresh below must not reuse the old sheet.
+        session.StatsMemo = null;
         await CharacterService.SyncAsync(session, TalentSync, session.Season.SeasonTalent, session.Season.SeasonTalent.Clone);
         // Seeding false map keys at login cannot alter stats; avoid an extra pre-world 31008.
         if (before != session.Season.TalentEffectsEnabled || (session.Season.TalentEffectsEnabled
@@ -324,6 +326,7 @@ public sealed partial class SeasonTalentService
         if (s.Season.SeasonTalent == null || s.Progress == null || !Available(s)) return ErrorCodes.FeatureUnavailable;
         if (SeasonTalentConfig.Get(_data, id) is not { } row) return ErrorCodes.TalentInvalid;
         BuildUnlocks(s);
+        s.StatsMemo = null; // the unlocks changed in place (also when the upgrade is then refused)
         var state = s.Season.SeasonTalent;
         if (!state.UnlockedNode.GetValueOrDefault(id)) return ErrorCodes.TalentLocked;
         oath = row.Type == PvpNodeType;

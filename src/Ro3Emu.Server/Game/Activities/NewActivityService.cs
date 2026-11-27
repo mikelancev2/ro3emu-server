@@ -3,6 +3,7 @@ using Google.Protobuf;
 using Romsg;
 using Ro3Emu.Server.Accounts;
 using Ro3Emu.Server.Data;
+using Ro3Emu.Server.Data.Config;
 using Ro3Emu.Server.Economy;
 using Ro3Emu.Server.Game.Ownership;
 
@@ -148,6 +149,10 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         life.ExplorationNotes = NoteDrops;
         life.ProjectedRestrictions.Subscribe(NoteDrops.Remaining);
         character.StateChanged.Subscribe(QueueRefresh);
+        // ReconcileAsync converts what it owns: pass EXP and premium items, month card tokens, the daily activity points.
+        character.WatchStateEntries(() => BattlePassConfig.All(data).SelectMany(row => new[] { row.ExpCurrencyId, row.PremiumItemId })
+            .Concat(MonthCardConfig.All(data).Select(row => row.Item))
+            .Concat([PassExpCurrency, NovicePassExpCurrency, Liveness]));
         character.ProgressHandlers.Subscribe(s => { QueueRefresh(s); return Task.CompletedTask; });
         defense.Changed = s => { InvalidateProjection(s); return Task.CompletedTask; };
         seasons.ScheduleChanged.Subscribe(InvalidateAllSchedules);
@@ -680,9 +685,16 @@ public sealed partial class NewActivityService : Messaging.INpcInteractionHandle
         if (lease.AttachmentGeneration == 0) return;
         var queuedKey = (session, lease.AttachmentGeneration);
         lock (_queued) if (!_queued.Add(queuedKey)) return;
+        var queuedRole = session.Role;
+        var queuedAttachment = session.Attachment;
         _loop.PostRuntime(async () =>
         {
             try { if (_deadlines.IsCurrent(session, lease)) await ReconcileAsync(session); }
+            // The role left or attached again while the refresh waited for its admission: the admission refuses it, and
+            // the next login reconciles again. Not a loop failure (logged 72 times per S10 load test run, #484).
+            catch (OperationCanceledException) when (!ReferenceEquals(session.Role, queuedRole)
+                || !ReferenceEquals(session.Attachment, queuedAttachment) || queuedAttachment?.Cancelled == true)
+            { }
             finally { lock (_queued) _queued.Remove(queuedKey); }
         });
     }

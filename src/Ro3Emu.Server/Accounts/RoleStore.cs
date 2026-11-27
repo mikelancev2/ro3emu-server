@@ -179,13 +179,18 @@ public sealed class RoleStore(AccountStore accounts)
         catch (RolePlanConflictException) { return false; }
     }
 
-    /// <summary>Lazy blob part: the same CAS chain as the position, on the column's own revision part.</summary>
+    /// <summary>Lazy blob part: the same CAS chain as the position, on the column's own revision part. Like a
+    /// synchronous save it writes the committed bytes through to the session snapshot when it was the part's only
+    /// commit meanwhile, so the next transaction that reads the part (a kill reads wild_afk) is not a loop read.</summary>
     public async Task<bool> SaveBlobLazyAsync(long id, long epoch, long expectedRevision, string column, byte[] value)
     {
         var plan = new RoleBlobWritePlan(id, column, value);
         plan.Expect([new RoleRevisionVector(id, epoch, false, new Dictionary<string, long> { [column] = expectedRevision })]);
-        try { await _accounts.WriteLazyAsync<int>(plan); return true; }
+        var save = _accounts.Snapshots.BeginSave(id, column);
+        bool committed = false;
+        try { await _accounts.WriteLazyAsync<int>(plan); committed = true; return true; }
         catch (RolePlanConflictException) { return false; }
+        finally { _accounts.Snapshots.EndSave(id, column, save, value, committed); }
     }
 
     /// <summary>Commit every entrant's outside position in one transaction before any private handoff.</summary>
@@ -220,6 +225,13 @@ public sealed class RoleStore(AccountStore accounts)
     public void SaveEmojiPlay(long id, byte[] value) => SaveBlob(id, "emoji_play", value);
     public byte[]? LoadAchievements(long id) => LoadBlob(id, "achievements");
     public void SaveAchievements(long id, byte[] value, RoleItemPlanBuilder? transaction = null) => SaveBlob(id, "achievements", value, transaction);
+    /// <summary>Achievement progress committed by the writer while the caller awaits it; the game loop does not wait.</summary>
+    internal async Task SaveAchievementsAsync(long id, byte[] value)
+    {
+        var builder = NewTransaction();
+        builder.RoleBlob(id, "achievements", value);
+        await CommitAsync(builder, "achievement/progress");
+    }
     public byte[]? LoadAchievementRuntime(long id) => LoadBlob(id, "achievement_runtime");
     public void SaveAchievementRuntime(long id, byte[] value) => SaveBlob(id, "achievement_runtime", value);
     public byte[]? LoadAdventureGroup(long id) => LoadBlob(id, "adventure_group");
@@ -548,6 +560,16 @@ public sealed class RoleStore(AccountStore accounts)
 
     public byte[]? LoadTasks(long id)
         => LoadBlob(id, "tasks");
+
+    /// <summary>The stored quests when they are known without reading SQL: staged at login or held by the
+    /// session's snapshot. A commit that wrote them drops the snapshot until the next save.</summary>
+    internal bool TryKnownTasks(long id, out byte[]? tasks)
+    {
+        if (_accounts.TryGetStaged(id, "tasks", out tasks)) return true;
+        if (!_accounts.Snapshots.TryBlob(id, "tasks", out tasks)) return false;
+        tasks = SnapshotVerify.Same(tasks, () => _accounts.ReadSync<byte[]?>(new RoleBlobReadPlan(id, "tasks")), $"role {id} tasks");
+        return true;
+    }
 
     public void SaveTasks(long id, byte[] tasks, RoleItemPlanBuilder? transaction = null)
         => SaveBlob(id, "tasks", tasks, transaction);

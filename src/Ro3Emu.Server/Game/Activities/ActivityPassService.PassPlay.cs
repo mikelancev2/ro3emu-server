@@ -108,6 +108,7 @@ public sealed partial class ActivityPassService
         dungeons.Completed.Subscribe((s, _, _) => { PassEvent(s, [(PassGoal.Dungeons, 1)], dungeons: 1); return Task.CompletedTask; });
         mvps.ParticipantSettled.Subscribe(s => PassEvent(s, [(PassGoal.Mvps, 1)], mvps: 1));
         tasks.QuestDelivered.Subscribe((s, task, _) => PassEvent(s, [(PassGoal.Quests, 1)], quest: task));
+        _character.WatchStateEntries(() => [Liveness]);
         _character.StateChanged.Subscribe(s =>
         {
             // Daily activity points are a currency: watch the balance after every award instead of the grants.
@@ -192,7 +193,9 @@ public sealed partial class ActivityPassService
         {
             if (!session.Activities.ActivitiesReady || session.Role == null || session.Activities.NewActivities == null || session.Activities.ActivityRuntime == null) return;
             await PassProgressCoreAsync(session, progress, kills, dungeons, mvps, quest);
-            if (!session.Profile.DeferTaskSync) await _tasks.SyncTasksAsync(session); // the challenges in the season task panel
+            // The challenges in the season task panel: only rows the panel asked for (PassTasks yields none before 77014),
+            // so a kill outside it no longer clones and diffs the whole quest set a second time.
+            if (session.Activities.PassChallengeRows && !session.Profile.DeferTaskSync) await _tasks.SyncTasksAsync(session);
         }
         finally { session.ActivityGate.Release(); scope?.Dispose(); }
     }
