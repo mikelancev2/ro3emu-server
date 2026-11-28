@@ -310,8 +310,19 @@ public sealed class ReceiptRetentionTests : IDisposable
 
         _options.ReceiptRetention.LedgerDays = 30;
         var retention = Retention();
+        var behind = await retention.ReadStatusAsync(); // before the run: the 2025 receipt and its legs wait behind both watermarks
+        Assert.Equal(oldTs, behind.OldestUncompactedUtcMs);
+        Assert.Equal(oldTs, behind.OldestUnprunedEntryUtcMs);
         await retention.CompactAsync();
         Assert.Equal(2, retention.LastLedgerEntriesPruned);
+        var caughtUp = await retention.ReadStatusAsync();
+        Assert.Equal((caughtUp.LatestSeq, caughtUp.LatestSeq), (caughtUp.CompactedSeq, caughtUp.PrunedEntrySeq));
+        Assert.Null(caughtUp.OldestUncompactedUtcMs);
+        Assert.Null(caughtUp.OldestUnprunedEntryUtcMs);
+        Assert.True(caughtUp.PageCount > 0 && caughtUp.PageSize > 0);
+        var json = System.Text.Json.JsonSerializer.Serialize(retention.Snapshot());
+        Assert.Contains("\"oldestUncompactedReceiptHours\":null", json);
+        Assert.Contains("\"databaseMegabytes\":", json);
 
         Assert.Equal(0L, Scalar<long>("SELECT COUNT(*) FROM economy_entry WHERE operation_id=$op", op));
         using (var db = _accounts.Open())
@@ -458,8 +469,8 @@ public sealed class ReceiptRetentionTests : IDisposable
     public void RetentionAndBackupDefaultsStaySafeAndMailScanUsesPartialIndex()
     {
         var defaults = new ServerOptions();
-        Assert.Equal(0, defaults.ReceiptRetention.LedgerDays);
-        Assert.Equal(0, defaults.ReceiptRetention.MailDays);
+        Assert.Equal(14, defaults.ReceiptRetention.LedgerDays);
+        Assert.Equal(14, defaults.ReceiptRetention.MailDays);
         Assert.Equal(0, defaults.Backup.MaxTotalMegabytes);
         Assert.True(defaults.StartupIntegrityCheck);
         Assert.False(defaults.StartupFullIntegrityCheck);
@@ -546,6 +557,8 @@ public sealed class ReceiptRetentionTests : IDisposable
             "role_lifecycle", "owner_revision", "owner_operation_receipt",
             "economy_meta", "operation_receipt", "operation_source", "economy_entry",
             "economy_daily_aggregate", "mail_delivery_replay",
+            // One row per expiry batch (ReceiptExpiryPlan): kept, a few rows a day, so the audit can account for deleted kills
+            "economy_expiry",
             // Per-role and per-entity gameplay state
             "role", "item", "server_state", "tower_first_pass",
             "friend", "friend_apply", "blacklist", "friend_metadata", "friend_chat_group", "friend_chat_member",

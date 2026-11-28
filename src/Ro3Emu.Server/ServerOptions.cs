@@ -84,6 +84,13 @@ public sealed class ServerOptions
     /// client hook lifts the per-map limit everywhere.</summary>
     public bool GuildOverheadAllMaps { get; set; }
 
+    /// <summary>
+    /// The HP and SP a player meditating out of combat (emote 10001) recovers per tick, in percent of its normal recovery.
+    /// 100, the original, by default: the client gives meditation no recovery of its own (#633), so anything above is the
+    /// server's choice. Accepted from 100 to 1000.
+    /// </summary>
+    public int MeditationRecoveryPercent { get; set; } = 100;
+
     /// <summary>Game-message JSON log (data/logs/traffic-*.jsonl): "off", "on" or a comma-separated account list.
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
     public string TrafficLog { get; set; } = "off";
@@ -184,6 +191,10 @@ public sealed class ServerOptions
     /// <summary>When true (with StartupIntegrityCheck), run full PRAGMA integrity_check(5) instead of quick_check(5) at startup.</summary>
     public bool StartupFullIntegrityCheck { get; set; }
 
+    /// <summary>Check at startup even when the last close was clean and the file is unchanged since (Accounts.CleanShutdown).
+    /// Off by default: after a crash, a restore or any change to the file the check always runs.</summary>
+    public bool StartupIntegrityCheckAfterCleanShutdown { get; set; }
+
     /// <summary>The web panel's update manager (Updates.UpdateManager, docs/guide/panel.md).</summary>
     public UpdateOptions Updates { get; set; } = new();
 
@@ -217,6 +228,14 @@ public sealed class ServerOptions
 
     /// <summary>Chat flood protection (ChatService.Flood.cs). Off by default.</summary>
     public ChatFloodOptions ChatFlood { get; set; } = new();
+
+    /// <summary>
+    /// The cooldown the client keeps between two lines on a chat channel (#632): ChatChannelConfig _iID (1 world, 2 guild,
+    /// 3 party ...) to seconds, from 0 to 3600. Empty by default: the client's own _iCD. The client alone keeps the
+    /// cooldown (tip 34047), so the server sends the listed channels on login ("chatcd" over message 77012) and the
+    /// client hook Ro3Emu.ClientHooks.ChatCooldown answers them; AntiCheat:ChatLines and ChatFlood still apply.
+    /// </summary>
+    public Dictionary<int, int> ChatCooldowns { get; set; } = [];
 
     /// <summary>
     /// Gift code attempts (POST /gift-card/use/v2, docs/systems/gift-codes.md) one remote address, and separately one
@@ -440,11 +459,20 @@ public sealed class ReceiptRetentionOptions
     /// <summary>Minutes between compaction runs (the first runs a few minutes after startup).</summary>
     public int IntervalMinutes { get; set; } = 60;
 
-    /// <summary>Age in days after which economy_entry rows are rolled into economy_daily_aggregate and pruned; 0 (default) keeps raw legs forever.</summary>
-    public int LedgerDays { get; set; }
+    /// <summary>Age in days after which economy_entry rows are rolled into economy_daily_aggregate and pruned (14); 0 keeps raw
+    /// legs forever. The legs are the widest rows of a farming realm (issue #667), and nothing in play reads them that far back:
+    /// the panel's suspicion window defaults to an hour, its economy totals add the daily aggregates (inferred; server tuning).</summary>
+    public int LedgerDays { get; set; } = 14;
 
-    /// <summary>Age in days after which mail/* receipt payloads are compacted once their replay keys are stored in mail_delivery_replay; 0 (default) keeps mail receipts whole.</summary>
-    public int MailDays { get; set; }
+    /// <summary>Age in days after which mail/* receipt payloads are compacted once their replay keys are stored in
+    /// mail_delivery_replay (14); 0 keeps mail receipts whole. A late repeat of a delivery is still answered from the replay key.</summary>
+    public int MailDays { get; set; } = 14;
+
+    /// <summary>Age in days after which a single-use receipt (a monster kill, a closed quest window, a gathering...) is deleted
+    /// whole (14), once it is compacted and its legs are pruned; never before <see cref="Days"/>, <see cref="LedgerDays"/> or
+    /// <see cref="MailDays"/>. Its key cannot recur, so nothing can need it back (Accounts.Persistence.SingleUseSources, issue
+    /// #667). 0 keeps them compacted forever.</summary>
+    public int ExpireDays { get; set; } = 14;
 }
 
 /// <summary>In-game bug reports: the menu's Feedback button and "/bug" in chat (FeedbackService).</summary>
@@ -472,7 +500,7 @@ public sealed class FeedbackOptions
 
 /// <summary>
 /// Ro3Emu:ChatFlood (Game.ChatFloodGuard): per-account chat limits for a public server, off by default. The numbers
-/// stay above the client's own channel cooldowns (ChatChannelConfig _iCD: world 5 s), so an unmodified client typing
+/// stay above the client's own channel cooldowns (ChatChannelConfig _iCD: world 10 s), so an unmodified client typing
 /// at its fastest is never refused. GM accounts (Ro3Emu:GmAccounts) are exempt.
 /// </summary>
 public sealed class ChatFloodOptions
@@ -540,9 +568,13 @@ public sealed class BackupOptions
     /// <summary>Hours between two copies.</summary>
     public double IntervalHours { get; set; } = 6;
 
-    /// <summary>Newest copies left as plain .db files, ready to restore or open; at least 1. Set it to
-    /// <see cref="Keep"/> to compress nothing.</summary>
+    /// <summary>Newest copies left as plain .db files, ready to restore or open. 0 compresses every copy right after its check
+    /// (a large database on a small disk, issue #667); set it to <see cref="Keep"/> to compress nothing.</summary>
     public int Uncompressed { get; set; } = 2;
+
+    /// <summary>Local hour (0-23) of the scheduled copy, once a day instead of every <see cref="IntervalHours"/>; -1 (default)
+    /// keeps the interval. Lets a host put the copy of a large database in its quietest hour.</summary>
+    public int AtHour { get; set; } = -1;
 
     /// <summary>Disk space a backup leaves free for the live database to grow (inferred; server tuning). When a copy and this
     /// do not fit, the oldest copies go first (never the newest two), or the backup is skipped and logged as critical.</summary>

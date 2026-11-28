@@ -287,10 +287,15 @@ public sealed partial class CombatEffectsService
         var playerTargets = IsFlightSwitch(ctx) ? [] : EffectPlayerTargets(ctx.Caster, ctx.Action, ctx.Center);
         var alreadySlowed = GuardianPreviouslySlowed(ctx.Row, targets, playerTargets);
         if (playerTargets.Length == 0) return alreadySlowed;
-        int maxTargets = checked((int)Math.Max(1, GameData.Int(ctx.Row, "_iTargetMax")));
-        var selected = targets.Select(m => (Id: m.Uid, Distance: MonsterService.Distance(m, ctx.Caster)))
-            .Concat(playerTargets.Select(p => (Id: p.Role!.Id, Distance: PlayerDistance(ctx.Caster, p))))
-            .OrderBy(p => p.Distance).ThenBy(p => p.Id).Take(maxTargets).Select(p => p.Id).ToHashSet();
+        // A text area counts its own targets around its locked one, which comes first; any other area, the row's nearest the caster.
+        var aim = AimTextArea(ctx.Caster, ctx.Action, ctx.Center);
+        int maxTargets = aim?.Area.Count ?? checked((int)Math.Max(1, GameData.Int(ctx.Row, "_iTargetMax")));
+        var from = aim?.Around ?? ctx.Caster.Position;
+        long locked = ctx.Action.Request.TargetId;
+        var selected = targets.Select(m => (Id: m.Uid, Distance: m.Uid == locked && aim != null ? -1f : Distance(from, m.Pos)))
+            .Concat(playerTargets.Select(p => p.Role is { } r
+                ? (Id: r.Id, Distance: r.Id == locked && aim != null ? -1f : Distance(from, p.Position)) : (Id: 0L, Distance: float.MaxValue)))
+            .OrderBy(p => p.Distance).ThenBy(p => p.Id).Take(Math.Max(1, maxTargets)).Select(p => p.Id).ToHashSet();
         targets.RemoveAll(m => !selected.Contains(m.Uid));
         ctx.Action.PlayersStruck = [.. playerTargets.Where(p => selected.Contains(p.Role!.Id))];
         await HitEventPlayersAsync(ctx.Caster, ctx.Action.PlayersStruck,
@@ -323,14 +328,33 @@ public sealed partial class CombatEffectsService
         // the client sent, which nothing checks for those releases.
         var around = ctx.Field != null || new SkillConfig(ctx.Row).Release is SkillRelease.DragRect or SkillRelease.DragCircle
             ? ctx.Center : ctx.Action.Origin;
-        allies.AddRange(_world.PlayersIn(s.WorldScene).Where(p => !p.Dead && (Relation(ctx.Row, true, p == s) || ReachesAlliesDespiteSelector(ctx.Script))
-            && (!PartyOnly(ctx.Script) || p == s || IsSameParty(s, p))
-            && (ctx.Field != null && new SkillConfig(ctx.Row).Range.Length > 1 ? SkillAreaContains(ctx.Row, ctx.Action.Origin, ctx.Center, ctx.Action.Request.Face, p.Position)
-                : p == s || radius > 0 && Distance(p.Position, around) <= radius))
-            .OrderBy(p => OutsideThePartyAsLast(s, p, ctx.Script)).ThenBy(p => Distance(p.Position, around))
-            .Take(FieldTargets(ctx.Row) is > 0 and var fieldTargets ? fieldTargets : (int)Math.Max(1, new SkillConfig(ctx.Row).TargetMax)));
+        bool rectangle = ctx.Field != null && new SkillConfig(ctx.Row).Range.Length > 1;
+        allies.AddRange(AlliesAround(s, ctx.Row, ctx.Script, around, p => rectangle
+            ? SkillAreaContains(ctx.Row, ctx.Action.Origin, ctx.Center, ctx.Action.Request.Face, p.Position)
+            : p == s || radius > 0 && Distance(p.Position, around) <= radius));
         if (allies.Count == 0 && Relation(ctx.Row, true, true)) allies.Add(s);
         return allies;
+    }
+
+    /// <summary>The players an area row's friendly effects reach around a point: the ones its relation and script allow,
+    /// the party first where it counts, nearest first, up to its field's or the row's target count.</summary>
+    private IEnumerable<GameSession> AlliesAround(GameSession s, JsonElement row, string script, Vec3 around, Func<GameSession, bool> inArea) =>
+        _world.PlayersIn(s.WorldScene).Where(p => !p.Dead && (Relation(row, true, p == s) || ReachesAlliesDespiteSelector(script))
+                && (!PartyOnly(script) || p == s || IsSameParty(s, p)) && inArea(p))
+            .OrderBy(p => OutsideThePartyAsLast(s, p, script)).ThenBy(p => Distance(p.Position, around))
+            .Take(FieldTargets(row) is > 0 and var fieldTargets ? fieldTargets : (int)Math.Max(1, new SkillConfig(row).TargetMax));
+
+    /// <summary>
+    /// The players a buff row cast by <paramref name="s"/> on itself would reach, its party members among them only
+    /// (#643): the caster for a single-target row, else the ones <see cref="AlliesAround"/> picks around the caster.
+    /// </summary>
+    internal IEnumerable<GameSession> PartyRecipientsOfSelfCast(GameSession s, JsonElement row)
+    {
+        var skill = new SkillConfig(row);
+        if (skill.Release == SkillRelease.Lock) return [s];
+        float radius = (skill.Range.FirstOrDefault() is > 0 and var cm ? cm : 0) / 100f;
+        return AlliesAround(s, row, Script(row), s.Position, p => p == s || radius > 0 && Distance(p.Position, s.Position) <= radius)
+            .Where(p => p == s || IsSameParty(s, p)).Append(s).Distinct();
     }
 
     private async Task ApplyMonsterTargetsAsync(EffectContext ctx, List<MonsterUnit> targets, CombatService.Fighter attacker,
@@ -1088,12 +1112,17 @@ public sealed partial class CombatEffectsService
         return true;
     }
 
-    /// <summary>The event players a cast can hit: its area's, a guardian's own area selection, or its locked target.</summary>
-    private GameSession[] EffectPlayerTargets(GameSession s, ActiveSkillCast action, Vec3 center) =>
-        GameData.Int(action.Row, "_iRangeType") == SkillRelease.Area && (PetCombatService.IsGuardianEffect(action.Row) || !LocksItsTarget(action.Row))
-            ? PetCombatService.IsGuardianEffect(action.Row) ? PetCombat.GuardianPlayerTargets(s, action, center) : EventAreaTargets(s, action.Row)
-            : EventTarget(s, action.Request.TargetId) is { } eventTarget
-                && PlayerDistance(s, eventTarget) <= Range(action.Row) + 1.5f ? [eventTarget] : [];
+    /// <summary>The event players a cast can hit: a guardian's own area selection, its text area's (as for monsters), its area's, or
+    /// its locked target.</summary>
+    private GameSession[] EffectPlayerTargets(GameSession s, ActiveSkillCast action, Vec3 center)
+    {
+        bool area = GameData.Int(action.Row, "_iRangeType") == SkillRelease.Area;
+        if (area && PetCombatService.IsGuardianEffect(action.Row)) return PetCombat.GuardianPlayerTargets(s, action, center);
+        if (PlayersByText(s, action, center) is { } byText) return byText;
+        if (area && !LocksItsTarget(action.Row)) return EventAreaTargets(s, action.Row);
+        return EventTarget(s, action.Request.TargetId) is { } eventTarget && PlayerDistance(s, eventTarget) <= Range(action.Row) + 1.5f
+            ? [eventTarget] : [];
+    }
 
     /// <summary>One monster's damage from a player's cast: the hit, the guardian factors, the shared adjusters and a
     /// guardian's resistance changes. A guardian's fixed hit takes only its direct-damage factor.</summary>
