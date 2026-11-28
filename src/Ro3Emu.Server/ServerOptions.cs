@@ -300,15 +300,16 @@ public sealed class ServerOptions
     public List<FieldExpRule> FieldExpRates { get; set; } = [];
 
     /// <summary>
-    /// Server-wide multiplier (Ro3Emu:ExpRate) on every Base EXP a kill pays, before <see cref="FieldExpRates"/>; the Job
-    /// EXP that is derived from it scales the same way. 1.0 by default, the client's own rate. (inferred: an operator's
-    /// knob, not original behavior.)
+    /// Server-wide multiplier (Ro3Emu:ExpRate) on every Base EXP a kill pays. 1.0 by default, the client's own rate.
+    /// (inferred: an operator's knob, not original behavior.)
     /// </summary>
     public double ExpRate { get; set; } = 1.0;
 
     /// <summary>
-    /// Kill EXP shared with the killer's party (Ro3Emu:PartyExpShare). Off by default: the killer alone gets a kill's EXP, as
-    /// on the original server. (inferred: the original had no such knob; the client's own party bonus is TeamExpBuffNum.)
+    /// Kill EXP shared with the killer's party (Ro3Emu:PartyExpShare). On by default (owner, 27 Nov 2026), Split. The client
+    /// says nothing on how the original split a kill's EXP; its party tip only promises the TeamExpBuffNum bonus for
+    /// fighting together on one field map (Localization 24112-24116). `Enabled: false` gives a kill's EXP to the killer
+    /// alone. (inferred)
     /// </summary>
     public PartyExpShareOptions PartyExpShare { get; set; } = new();
 
@@ -646,20 +647,13 @@ public sealed class ShopOptions
 
     /// <summary>Free top-ups of one package a role may take per game day (inferred cap, at least 1).</summary>
     public int FreeTopUpsPerDay { get; set; } = 1;
-
-    /// <summary>The Chronicles website's address; its /api/game-checkout.php starts the Stripe checkout a month card
-    /// purchase opens in the browser (NewActivityService.Purchases). Empty refuses a month card order.</summary>
-    public string WebsiteBaseUrl { get; set; } = "";
 }
 
 /// <summary>Both off by default so the tests keep the original's pass; a realm turns them on (docs/systems/activities-battlepass-monthcard.md).</summary>
 public sealed class PassOptions
 {
-    /// <summary>Every role gets every premium track without consuming its configured entitlement item.</summary>
+    /// <summary>Every role gets the premium track and its privileges without the premium item 703.</summary>
     public bool FreePremium { get; set; }
-
-    /// <summary>Specific pass activities whose premium track is free while <see cref="FreePremium"/> is off.</summary>
-    public long[] FreePremiumActivities { get; set; } = [];
 
     /// <summary>Pass EXP from play: challenges, daily activity, monsters, dungeons, MVPs and story (NewActivityService.PassPlay).</summary>
     public bool Play { get; set; }
@@ -746,12 +740,13 @@ public sealed class SpawnLimitRule
 }
 
 /// <summary>
-/// <see cref="ServerOptions.PartyExpShare"/>: with <see cref="Enabled"/>, a kill's Base EXP (after the level gap, the party
-/// bonus and FieldExpRates) is shared with the killer's party members who are alive on the same map line.
+/// <see cref="ServerOptions.PartyExpShare"/>: with <see cref="Enabled"/>, a kill's EXP pool (the Base EXP dropped times the
+/// party bonus) is shared with the killer's party members who are alive on the same map line (in a 40-member team, the
+/// killer's group of five). Each part then gets its recipient's own level gap, FieldExpRates rule and catch-up.
 /// </summary>
 public sealed class PartyExpShareOptions
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
     public PartyExpShareMode Mode { get; set; } = PartyExpShareMode.Split;
 }
 

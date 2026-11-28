@@ -83,6 +83,9 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal Func<long>? TickSerial { get; set; }
     public Func<GameSession, long>? TitleOf { get; set; }
     public OrderedHook<Func<GameSession, IEnumerable<(long Id, double Value)>>> ExtraAttributes { get; } = new("CharacterService.ExtraAttributes");
+    /// <summary>What the Guild War Technology attributes depend on (GuildTechService.MemoKey): the playing method they count
+    /// for and the guild's level map, compared by reference. Part of the stats memo's key.</summary>
+    public Func<GameSession, (long Method, object? Levels)>? GuildTechKey { get; set; }
     public Func<GameSession, IReadOnlyList<(long Id, double Value)>?>? MatchAttributes { get; set; }
     public OrderedHook<Func<GameSession, IEnumerable<(int Id, long Value)>>> DynamicProperties { get; } = new("CharacterService.DynamicProperties");
     public Func<GameSession, int, int, Task>? GiveBuff { get; set; }
@@ -255,8 +258,8 @@ public sealed partial class CharacterService(RoleStore roles, ItemStore itemStor
     internal static bool IsAppraised(InvItem item) => CharacterInventoryService.IsAppraised(item);
     internal bool IsDualWieldOffHand(GameSession session, int grid) => _inventory.IsDualWieldOffHand(session, grid);
     public Task EquipAsync(GameSession session, EquipItemOprReq req) => _inventory.EquipAsync(session, req);
-    internal int StageEquipmentPlan(DBEquipInfo state, List<InvItem> stagedItems, int index, RoleProgress progress, bool replaceCurrent = false) =>
-        _inventory.StageEquipmentPlan(state, stagedItems, index, progress, replaceCurrent);
+    internal int StageEquipmentPlan(DBEquipInfo state, List<InvItem> stagedItems, int index, RoleProgress progress, int sex,
+        bool replaceCurrent = false) => _inventory.StageEquipmentPlan(state, stagedItems, index, progress, sex, replaceCurrent);
     internal Task SyncEquipmentAsync(GameSession session) => _inventory.SyncEquipmentAsync(session);
     public Task SwitchEquipmentPlanAsync(GameSession session, EquipSwitchPlanReq req) => _inventory.SwitchEquipmentPlanAsync(session, req);
     public Task RenameEquipmentPlanAsync(GameSession session, EquipChangePlanNameReq req) => _inventory.RenameEquipmentPlanAsync(session, req);
