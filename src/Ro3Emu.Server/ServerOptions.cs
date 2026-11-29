@@ -92,12 +92,33 @@ public sealed class ServerOptions
     public int MeditationRecoveryPercent { get; set; } = 100;
 
     /// <summary>
+    /// Each pet faction's own bonus (#685): PetBaseConfig _iCamp to [AttributeConfig id, value] entries, as
+    /// PublicParamConfig.PetCampDestinyAttribute holds them (the value in 1/10000 of the attribute's _iPreAttri, from 0 to
+    /// 10000). Empty by default, the original: the client reads the Destiny row for every camp (PetCampRules), so all four
+    /// factions give the same bonus. A camp left out keeps that row. The login sends the lists ("petcamp" over message
+    /// 77012) to the client hook Ro3Emu.ClientHooks.PetCampBonus, so the pet panels show the bonus the server applies.
+    /// </summary>
+    public Dictionary<int, Dictionary<int, int>> PetCampAttributes { get; set; } = [];
+
+    /// <summary>
     /// How long a stop (Ctrl+C, SIGTERM, the panel, POST /ro3emu/shutdown) waits for every online character to be logged
     /// out and saved before the process exits. Logouts run one after another at roughly 80 a second, so 120 seconds covers
     /// a few thousand players; a stop that runs out of time exits without the clean-shutdown marker. Accepted from 5 to
     /// 3600. A service manager must allow more than this plus 30 seconds (systemd TimeoutStopSec, docs/guide/hosting.md).
     /// </summary>
     public int ShutdownDrainSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// A kill that only adds to currencies and existing stacks holds its bag sync (5009) until the player has not killed
+    /// for this many milliseconds, then one 5009 carries everything (Game/Character/KillBagSync.cs, inferred; server
+    /// tuning): one 5009 per kill made the client stall for about 100 ms on every kill (#708). 0 sends one 5009 per kill.
+    /// Accepted from 0 to 10000.
+    /// </summary>
+    public int KillBagSyncMs { get; set; } = 2000;
+
+    /// <summary>The longest a held kill bag sync waits while the player keeps killing, in milliseconds (at least
+    /// <see cref="KillBagSyncMs"/>). Accepted from 0 to 60000.</summary>
+    public int KillBagSyncMaxMs { get; set; } = 15000;
 
     /// <summary>Game-message JSON log (data/logs/traffic-*.jsonl): "off", "on" or a comma-separated account list.
     /// Formatting and writes run off the game loop; keep it off for load tests and production.</summary>
