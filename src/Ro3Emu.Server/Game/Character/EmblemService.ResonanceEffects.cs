@@ -20,7 +20,10 @@ public sealed partial class EmblemService
         SweepAttack = 11130301, DemonKing = 11130401, BeatBounce = 11130601, DoubleVolume = 11130801, MoonlitEcho = 11164101,
         RadiantBloom = 11164201, GoldenMoonRing = 11164301, BrilliantNova = 11164401, UnyieldingWill = 11164601, AccentedAssault = 11164801,
         VoiceOfTheSoul = 11230101, ResonanceFocus = 11230201, NeonSpotlight = 11230301, FinaleImpact = 11230401, PrismaticMeteor = 11230601,
-        DiscoAccent = 11230801;
+        DiscoAccent = 11230801, RhythmicArrow = 11336001, InfiniteRhapsody = 11336101, GaleBeat = 11336201, CelestialSymphony = 11336301,
+        WolfPackDisco = 11336501, DanceMove = 11336701, RockStep = 11531601, DJReverb = 11532001, ThomasFlare = 11531901,
+        GraffitiMastery = 11531801, TripleRhyme = 11532801, HipHop = 11532901, MelodyImpact = 11631601, MelodyVortex = 11631701,
+        MelodyHurricane = 11631801, MelodyTidalWave = 11631901, MelodyBombardment = 11631301, MelodyBurst = 11631501;
 
     /// <summary>Resonance row -> the BuffConfig rows whose skill tuples apply while it is held.</summary>
     private static readonly Dictionary<int, int[]> ResonanceModeBuffs = new()
@@ -79,6 +82,47 @@ public sealed partial class EmblemService
         [FinaleImpact] = [1235301],
         // "Increases the skill multiplier of [Comet] by ${1}%": Switch Comet 1234101 sets 12315 and 12325 to mode 1 (+20000).
         [DiscoAccent] = [1234101],
+        // The Ranger's: "[Focused Arrow Strike]'s damage multiplier increases by ${1}%": Shooting: BD1 11330101 adds 2 to 13305's mode
+        // and 1 to Unlimited Shooting 13307's, and +300 on tag 3105 (Focused Arrow Strike).
+        [RhythmicArrow] = [11330101],
+        // Infinite Rhapsody: Shooting: BD2 11330201 adds 1 to 13307's mode (its rows' buffs then give 13305 the BD2 form); the area
+        // hit is ResonancePassives.RhapsodyAsync.
+        [InfiniteRhapsody] = [11330201],
+        // "[Myriad Stars Chase the Moon] skill duration increases by ${2} seconds. When the skill ends, it deals one instance of
+        // ${3}% Neutral Physical damage": Shooting: BD4 11330701 adds 1 to 13320's mode (_iActionTime 3300 where mode 0 has 2370,
+        // its last point the _kDamageParam1[1] 15000; SkillCastingService.ChannelHits).
+        [CelestialSymphony] = [11330701],
+        // "[King of the Pack] becomes [Rhythmic King of the Pack]": Wolf Hunt: BD2 11332201 adds 1 to 13322's mode (its _kBuff1
+        // 11332501); the damage, resets and extensions are ResonancePassives.PackDiscoDamage and PackDiscoKillAsync.
+        [WolfPackDisco] = [11332201],
+        // The Guillotine Cross's: "After casting [Dark Illusion] ... Also Silences the target for ${4} sec": 11531601 sets 15301 to
+        // mode 1 (hesehuanyingS1, _kBuff2 Silence 902301 for 500 ms); its speed buff is ResonancePassives.GuillotineAsync.
+        [RockStep] = [11531601],
+        // DJ Reverb: 11532001 adds 10000000 to 15304's _kBuff1 ids, so Enhance Cloaking gives 115304xx, whose _kLogicData[3]
+        // 11532701 is the ring of discs StealthEffects casts when it breaks (at the 450% its _kDescData and text give, not its
+        // _kDamageParam1 3750: StealthEffects.RevealRow).
+        [DJReverb] = [11532001],
+        // Thomas Flare: 11531901 sets 15303 to mode 1 (huixuandaorenS1: +1000, _kRange 600 where mode 0 has 500).
+        [ThomasFlare] = [11531901],
+        // Graffiti Mastery: 11531801 sets 15302 to mode 1 (huixuanshizizhanS1: +1000 on both values).
+        [GraffitiMastery] = [11531801],
+        // Hip-Hop Impersonation: 11532901 sets 15329 to mode 1 (RetreatingShadowsS1, whose status 11533401 offers the return
+        // 11533201); the mimic is ResonancePassives.ShadowMimicAsync.
+        [HipHop] = [11532901],
+        // The Mechanic's (each switch adds to the mode, so held together they reach the later forms): Melody Impact 11631601 and
+        // Melody Vortex 11631701 each add 2 to High-Energy Impact 16307 (AxeLeapAttackS1BD1 at 2, S1BD2 at 4; the flight adds 1
+        // for the landing, +400% in S1BD2); Melody Impact's Blade Marks are ResonancePassives.BladeMarksAsync.
+        [MelodyImpact] = [11631601],
+        [MelodyVortex] = [11631701],
+        // Melody Hurricane 11631801 adds 2 to Axe Tornado 16304 (+10%, its enhanced form AxeTornadoProS1BD1 pulls) and 1 to
+        // High-Energy Pulse 16350; Melody Tidal Wave 11631901 adds 2 more (AxeTornadoProS1BD2, +500%).
+        [MelodyHurricane] = [11631801],
+        [MelodyTidalWave] = [11631901],
+        // Melody Bombardment 11631301 adds 1 to Vulcan Arm 16313 and gives Flame Launcher 16315 the Melody Firepower Loaded 1631501,
+        // whose enhance (1631901, +2) with Melody Cannon's +2 makes Arm Cannon 16312 Melody Cannon - Enhance (mode 4, +30%, 4 hits).
+        [MelodyBombardment] = [11631301],
+        // Melody Burst 11631501 sets 16313 to mode 3 (VulcanArmS1BD3); its Crit Chance is ResonancePassives.MelodyBurstCrit.
+        [MelodyBurst] = [11631501],
         // "... effect radius of [Shadow Guard], [Thousand Shadows], and [Circling Shadow] by ${1} m ...": Freestyle Rap
         // 11532701 adds one to the modes of 15320/15322/15323 (_kRange 700, +1500).
         [FreestyleRap] = [11532701],
