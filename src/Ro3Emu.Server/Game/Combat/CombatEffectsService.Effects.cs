@@ -403,10 +403,10 @@ public sealed partial class CombatEffectsService
         var s = ctx.Caster;
         var (amount, result) = MonsterHitDamage(s, attacker, target, ctx.Row, ctx.Script);
         long beforeShield = amount;
-        amount = await _buffs.AbsorbAsync(target, amount);
+        if (!target.Invulnerable) amount = await _buffs.AbsorbAsync(target, amount); // a protected unit keeps its shield too
         long shieldDamage = beforeShield - amount;
         long beforeHp = target.Hp;
-        target.Hp = Math.Max(0, beforeHp - amount);
+        amount = target.Wound(amount);
         long effective = beforeHp - target.Hp;
         PetCombatService.RecordGuardianDamage(ctx.Action, target.Uid, amount);
         ctx.Dealt[target] = amount;
@@ -573,8 +573,13 @@ public sealed partial class CombatEffectsService
     /// and + 79 (Silence: 9023 kind 6, 9065 kind 56, 9084 kind 85). (inferred) A cleanse removes the copies too. A buff with
     /// _iDisperse 0 stays, as for a dispel (BuffService.DispelControlsAsync): a boss's Frozen 4115501 is one.</summary>
     internal static bool Cleanses(int[] kinds, BuffConfig buff) =>
-        buff.Type == 2 && buff.Disperse != 0
-        && buff.BuffCategory is [var kind, ..] && kinds.Any(k => kind == k || kind == k + 50 || kind == k + 79);
+        buff.Type == 2 && buff.Disperse != 0 && OfKind(kinds, buff);
+
+    private static bool OfKind(int[] kinds, BuffConfig buff) =>
+        buff.BuffCategory is [var kind, ..] && kinds.Any(k => kind == k || kind == k + 50 || kind == k + 79);
+
+    /// <summary>A Poisoned debuff or one of its copies (903001 kind 1, 907201 kind 51, 909101 kind 80), whether or not it can be dispelled.</summary>
+    internal static bool Poisons(BuffConfig buff) => buff.Type == 2 && OfKind([PoisonedKind], buff);
 
     /// <summary>
     /// An extra cast of a SkillConfig row on monsters the caller chose, through the ordinary effect path (damage, kills,
@@ -951,15 +956,15 @@ public sealed partial class CombatEffectsService
     /// <summary>
     /// A knockback or pull of a player along the line from (<paramref name="fromX"/>, <paramref name="fromZ"/>): a push of
     /// <paramref name="go"/> m away, or with a negative value a pull that stops that far in front of the source (31112,
-    /// MoveType 2, on the effect's curve). Shared by boss skills and PvP hits.
+    /// MoveType 2, on the effect's curve), from the player's place or <paramref name="from"/>. Shared by boss skills and PvP hits.
     /// </summary>
-    private async Task KnockPlayerAsync(GameSession p, float fromX, float fromZ, float go, int skillId, int effectId, int ms)
+    internal async Task KnockPlayerAsync(GameSession p, float fromX, float fromZ, float go, int skillId, int effectId, int ms, Vec3? from = null)
     {
         if (p.Dead || p.SceneLoading || p.Role is not { } role || _buffs.ResistsDisplacement(p)) return;
-        float dx = p.Position.X - fromX, dz = p.Position.Z - fromZ, length = MathF.Sqrt(dx * dx + dz * dz);
+        var start = (from ?? p.Position).Clone();
+        float dx = start.X - fromX, dz = start.Z - fromZ, length = MathF.Sqrt(dx * dx + dz * dz);
         if (length < 0.001f || go < 0 && length <= -go) return;
         float distance = go >= 0 ? go : -(length + go);
-        var start = p.Position.Clone();
         var end = WalkableEnd(p.SceneEntry, start, dx / length * distance, dz / length * distance);
         await ToPlayerAndViewersAsync(p, SkillMove, new SkillStartMoveNotify
         {
@@ -1074,7 +1079,8 @@ public sealed partial class CombatEffectsService
             var owner = unit.OwnerSession;
             if (Now >= unit.ExpiresMs || owner.Role?.Id != unit.OwnerId || owner.SceneLoading || owner.Dead
                 || owner.WorldScene != unit.WorldScene || owner.SceneGeneration != unit.Cast.SceneGeneration
-                || !ReferenceEquals(owner.Attachment, unit.Cast.Attachment) || unit.Cast.Attachment?.Cancelled == true)
+                || !ReferenceEquals(owner.Attachment, unit.Cast.Attachment) || unit.Cast.Attachment?.Cancelled == true
+                || Bots.BotBrain.Sleeps(owner)) // a sleeping solo-world bot's field or trap ends with its map's sleep
             {
                 await RemoveSkillObjectAsync(unit);
                 return;
